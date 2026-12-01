@@ -73,6 +73,10 @@ tbody tr.sel{background:#fff3a0}
 .clsT tr.subhead a{color:var(--green);text-decoration:none;font-weight:600}
 .clsT tr.subhead a.on{color:var(--green-ink);text-decoration:underline}
 .clsT tr.assetRow td{font-size:13px;color:var(--text-2)}
+.clsT tr.woRow td{background:#fbfcf9;padding:6px 8px 10px}
+.woT{width:auto;min-width:520px;border:1px solid var(--line);border-radius:6px}
+.woT th,.woT td{font-size:12px;padding:4px 10px;background:#fff}
+.woT tfoot td{background:#f1f4ec;border-top:1px solid var(--green)}
 .clsT td.trunc{max-width:130px;overflow:hidden;text-overflow:ellipsis}
 .clsT th,.clsT td{padding:6px 5px;font-size:12.5px}
 #tblAst th,#tblAst td,#locAssets th,#locAssets td{padding:6px 6px;font-size:12.5px}
@@ -439,7 +443,9 @@ function renderOverview(list){
 }
 
 // ---- class table with expandable asset rows
-const OPEN_CLS = new Set();
+const OPEN_CLS = new Set(), OPEN_AST = new Set();
+const WO_CATS = ['Repair','PM','Tires','Hauling / towing / winch-out','Damage','Other'];
+function woSum(a, ms){ const o={}; WO_CATS.forEach(c=>{ const n=a.won&&a.won[c]?sum(ms.map(i=>a.won[c][i])):0, d=a.wod&&a.wod[c]?sum(ms.map(i=>a.wod[c][i])):0; if(n||d) o[c]={n,d}; }); return o; }
 let clsSort = {k:'tot', asc:false};
 function renderClassTable(list, crow){
   const ms=MR();
@@ -463,23 +469,30 @@ function renderClassTable(list, crow){
       const A=list.filter(x=>x.c===r.c && !x.pseudo).map(a=>{
         const g=k=>sum(ms.map(i=>a[k][i])); const tot=g('tot'), mi=g('mi'), hr=g('hr'), am=sum(ms.map(i=>a.act[i]));
         const usage=MILE_CLS.has(r.c)?mi:HOUR_CLS.has(r.c)?hr:am; const pday=(MILE_CLS.has(r.c)||HOUR_CLS.has(r.c))&&am&&usage?usage/(am*BDAYS/12):NaN;
-        return {id:a.id, t:a.t||'—', s:a.s, units:am, age:ageYrs(a), tot, run:am?tot/am*12:0, maint:g('maint'), fuel:g('fuel_card')+g('onsite')+g('propane'), fixed:g('dep')+g('regtax'), usage, pday, unit, rate:usage?tot/usage:NaN, disp:!a.r, std:a.std, tarps:a.tarps, st:a.st};
+        return {id:a.id, t:a.t||'—', s:a.s, units:am, age:ageYrs(a), tot, run:am?tot/am*12:0, maint:g('maint'), fuel:g('fuel_card')+g('onsite')+g('propane'), fixed:g('dep')+g('regtax'), usage, pday, unit, rate:usage?tot/usage:NaN, disp:!a.r, std:a.std, tarps:a.tarps, st:a.st, wo:woSum(a,ms)};
       }).filter(x=>x.tot!==0||x.units>0||x.usage>0).sort((x,y)=>{ const k=clsSort.k; const p=x[k], q=y[k]; return typeof p==='string'? (clsSort.asc?p.localeCompare(q,undefined,{numeric:true}):q.localeCompare(p,undefined,{numeric:true})) : (clsSort.asc?(p||0)-(q||0):(q||0)-(p||0)); });
-      h+=`<tr class="subhead"><td colspan="${cols.length}" class="l">${A.length.toLocaleString()} ${r.c} units · sort: `+
+      const WT={}; A.forEach(x=>Object.entries(x.wo).forEach(([c,v])=>{ WT[c]=(WT[c]||0)+v.n; }));
+      h+=`<tr class="subhead"><td colspan="${cols.length}" class="l">${A.length.toLocaleString()} ${r.c} units · work orders: ${WO_CATS.filter(c=>WT[c]).map(c=>c+' '+WT[c].toLocaleString()).join(', ')||'none'}<br>Click a unit for its work orders · sort: `+
         [['tot','Total cost'],['rate','Rate'],['usage','Usage'],['age','Age'],['id','Unit #'],['t','Type'],['s','Location']].map(([k,n])=>`<a href="#" class="srt${clsSort.k===k?' on':''}" data-k="${k}">${n}${clsSort.k===k?(clsSort.asc?' ▴':' ▾'):''}</a>`).join(' · ')+
         ` · <a href="#" class="csvCls" data-c="${r.c}">Export CSV</a></td></tr>`;
-      A.forEach(x=>{ h+=`<tr class="assetRow"><td class="l">&nbsp;&nbsp;&nbsp;&nbsp;${x.id}${x.disp?' <span class="pill d">'+(x.st&&x.st.startsWith('In service')?'Book only':'Disposed')+'</span>':''}${x.tarps?' <span class="pill" title="Rolling tarp '+x.tarps.join(', ')+' depreciation included">+ tarp</span>':''}${x.std?' <span class="pill e" title="Maintenance at $0.14/mile standard">Std</span>':''}</td><td class="l trunc" title="${x.t}">${x.t}</td><td class="l" title="${locName(x.s)}">${x.s}</td>`+
-        cols.slice(3).map(([k,,l])=>`<td class="${l?'l':''}">${k==='units'?x.units+' mo':cell(k,x[k],x)}</td>`).join('')+'</tr>'; });
+      A.forEach(x=>{ const ao=OPEN_AST.has(x.id), hasWo=Object.keys(x.wo).length>0; h+=`<tr class="assetRow${hasWo?' click':''}" data-id="${x.id}"><td class="l">&nbsp;&nbsp;<span class="caret">${hasWo?(ao?'▾':'▸'):''}</span>${x.id}${x.disp?' <span class="pill d">'+(x.st&&x.st.startsWith('In service')?'Book only':'Disposed')+'</span>':''}${x.tarps?' <span class="pill" title="Rolling tarp '+x.tarps.join(', ')+' depreciation included">+ tarp</span>':''}${x.std?' <span class="pill e" title="Maintenance at $0.14/mile standard">Std</span>':''}</td><td class="l trunc" title="${x.t}">${x.t}</td><td class="l" title="${locName(x.s)}">${x.s}</td>`+
+        cols.slice(3).map(([k,,l])=>`<td class="${l?'l':''}">${k==='units'?x.units+' mo':cell(k,x[k],x)}</td>`).join('')+'</tr>';
+        if(ao&&hasWo){ const tot=sum(Object.values(x.wo).map(v=>v.d)), tn=sum(Object.values(x.wo).map(v=>v.n));
+          h+=`<tr class="woRow"><td></td><td colspan="${cols.length-1}" class="l"><table class="woT"><thead><tr><th class="l">Work order type</th><th>Work orders</th><th>Spend</th><th>Avg / WO</th><th>% of spend</th></tr></thead><tbody>`+
+            WO_CATS.filter(c=>x.wo[c]).map(c=>{ const v=x.wo[c]; return `<tr><td class="l">${c}</td><td>${v.n}</td><td>${fmt$(v.d)}</td><td>${v.n?fmt$(v.d/v.n):'—'}</td><td>${tot?(v.d/tot*100).toFixed(0)+'%':'—'}</td></tr>`; }).join('')+
+            `</tbody><tfoot><tr><td class="l">Total</td><td>${tn}</td><td>${fmt$(tot)}</td><td>${tn?fmt$(tot/tn):'—'}</td><td></td></tr></tfoot></table>${x.std?'<div class="muted" style="font-size:11px;margin-top:4px">Recorded Fexa spend. The report charges this pickup the $0.14/mile standard instead.</div>':''}</td></tr>`; }
+      });
       r._assets=A;
     }
   });
-  h+='</tbody></table></div><div class="muted" style="font-size:12px;margin-top:6px">Click a class to list its assets. Asset rows show active months, age, cost for the selected months, and run rate (cost ÷ active months × 12).</div>';
+  h+='</tbody></table></div><div class="muted" style="font-size:12px;margin-top:6px">Click a class to list its assets, then a unit for its work orders by type (repair, PM, tires, hauling/towing/winch-out, damage, other). Asset rows show active months, age, cost for the selected months, and run rate (cost ÷ active months × 12).</div>';
   const host=$('tblCls'); host.innerHTML=h;
   host.querySelectorAll('tr.clsRow.click').forEach(tr=>tr.onclick=()=>{ const c=tr.dataset.c; OPEN_CLS.has(c)?OPEN_CLS.delete(c):OPEN_CLS.add(c); renderClassTable(list,crow); });
+  host.querySelectorAll('tr.assetRow.click').forEach(tr=>tr.onclick=()=>{ const id=tr.dataset.id; OPEN_AST.has(id)?OPEN_AST.delete(id):OPEN_AST.add(id); const y=window.scrollY; renderClassTable(list,crow); window.scrollTo(0,y); });
   host.querySelectorAll('a.srt').forEach(a=>a.onclick=e=>{ e.preventDefault(); const k=a.dataset.k; if(clsSort.k===k) clsSort.asc=!clsSort.asc; else clsSort={k,asc:['id','t','s'].includes(k)}; renderClassTable(list,crow); });
   host.querySelectorAll('a.csvCls').forEach(a=>a.onclick=e=>{ e.preventDefault(); const r=crow.find(x=>x.c===a.dataset.c); const A=r._assets||[];
-    const hd=['Unit','Type','Location','Active months','Age (yrs)','Total cost','Run rate','Maintenance','Fuel','Depr + reg/tax','Usage','Per','Rate','Disposed'];
-    const csv=[hd.join(',')].concat(A.map(x=>[x.id,'"'+x.t.replace(/"/g,'""')+'"','"'+x.s+' '+locName(x.s)+'"',x.units,isFinite(x.age)?x.age.toFixed(1):'',x.tot.toFixed(2),x.run.toFixed(2),x.maint.toFixed(2),x.fuel.toFixed(2),x.fixed.toFixed(2),x.usage.toFixed(1),x.unit,isFinite(x.rate)?x.rate.toFixed(4):'',x.disp?'Y':''].join(','))).join('\n');
+    const hd=['Unit','Type','Location','Active months','Age (yrs)','Total cost','Run rate','Maintenance','Fuel','Depr + reg/tax','Usage','Per','Rate','Disposed'].concat(WO_CATS.flatMap(c=>[c+' WOs',c+' spend']));
+    const csv=[hd.join(',')].concat(A.map(x=>[x.id,'"'+x.t.replace(/"/g,'""')+'"','"'+x.s+' '+locName(x.s)+'"',x.units,isFinite(x.age)?x.age.toFixed(1):'',x.tot.toFixed(2),x.run.toFixed(2),x.maint.toFixed(2),x.fuel.toFixed(2),x.fixed.toFixed(2),x.usage.toFixed(1),x.unit,isFinite(x.rate)?x.rate.toFixed(4):'',x.disp?'Y':''].concat(WO_CATS.flatMap(c=>x.wo[c]?[x.wo[c].n,x.wo[c].d.toFixed(2)]:[0,0])).join(','))).join('\n');
     const bl=new Blob([csv],{type:'text/csv'}); const l=document.createElement('a'); l.href=URL.createObjectURL(bl); l.download='mccoys_'+r.c.toLowerCase().replace(/ /g,'_')+'_assets.csv'; l.click(); });
 }
 

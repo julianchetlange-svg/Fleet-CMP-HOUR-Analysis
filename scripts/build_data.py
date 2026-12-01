@@ -173,6 +173,17 @@ def add_loc(store, comp, m, v):
 for r in SP[SP.bucket == 'asset'].itertuples():
     add(maint, int(r.Unit), r.Month, r.amt)
 nonfleet = SP[SP.bucket == 'nonfleet']
+# work orders by category (counts by month of first invoice; spend by invoice month)
+WO_MAP = {'PM': 'PM', 'Tires': 'Tires', 'DVIR Tires': 'Tires', 'Tire Damage': 'Tires', 'Winch-Out': 'Hauling / towing / winch-out',
+          'Hauling/Towing': 'Hauling / towing / winch-out', 'Damages': 'Damage', 'Non Mechanical': 'Other', 'Rental': 'Other'}
+SP['wocat'] = SP['sub'].map(WO_MAP).fillna('Repair')
+WOA = SP[SP.bucket == 'asset']
+wo_first = WOA.groupby(['Unit', 'Work Order ID']).agg(m=('Month', 'min'), cat=('wocat', 'first')).reset_index()
+WO_N = {}; WO_D = {}
+for r in wo_first.itertuples():
+    WO_N.setdefault(int(r.Unit), {}).setdefault(r.cat, [0] * 10)[r.m - 1] += 1
+for (u, c, m), v in WOA.groupby(['Unit', 'wocat', 'Month'])['amt'].sum().items():
+    WO_D.setdefault(int(u), {}).setdefault(c, [0.0] * 10)[m - 1] += round(float(v), 2)
 regtax_ex = SP[SP.bucket == 'regtax_excluded']
 
 # fuel card
@@ -326,7 +337,7 @@ for uid, a in A.items():
         act=[1 if m in a['active'] else 0 for m in M],
         **{c: r2(rows[c]) for c in COMPS}, mi=r2(mi), hr=[round(float(v), 1) for v in hr],
         me=sorted(mil_est.get(uid, [])), pk=1 if a.get('pickup') else 0, std=1 if a.get('std') else 0,
-        mrec=r2(maint_rec[uid]) if uid in maint_rec else None, tarps=a.get('tarps'), he=(0 if uid in hours_actual_units else (1 if uid in hrs else 0))))
+        mrec=r2(maint_rec[uid]) if uid in maint_rec else None, tarps=a.get('tarps'), won=WO_N.get(uid) if isinstance(uid, int) else None, wod=WO_D.get(uid) if isinstance(uid, int) else None, he=(0 if uid in hours_actual_units else (1 if uid in hrs else 0))))
 loc_out = [dict(s=s, comp=c, v=r2(v)) for (s, c), v in loc_level.items()]
 
 # ---------------------------------------------------------------- notes / data issues
