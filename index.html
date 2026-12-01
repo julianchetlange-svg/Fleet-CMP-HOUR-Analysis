@@ -424,8 +424,8 @@ function renderOverview(list){
     ['Delivery fleet cost per mile', fmtR(o.dcpm), 'Trucks, LD, trailers & TMFLs · last 3 mo: '+fmtR(last3.dcpm),'y'],
     ['Store-to-door pickup cost per mile', fmtR(o.pcpm), 'Stores 001–121 · '+fmtN(o.pkMiles)+' pickup miles','y'],
     ['Truck & LD cost per mile', fmtR(o.tcpm), fmtN(o.miles)+' miles',''],
-    ['Forklift cost / hour', fmtR(o.flcph), fmtN(o.flH)+' hours · '+hrsNote(),''],
-    ['TMFL cost / hour', fmtR(o.tmcph), fmtN(o.tmH)+' hours · '+hrsNote(),'y'],
+    ['Forklift cost / hour', fmtR(o.flcph), fmtN(o.flH)+' hours',''],
+    ['TMFL cost / hour', fmtR(o.tmcph), fmtN(o.tmH)+' hours','y'],
     ['Trailer & ancillary / asset-month', fmtR(o.cpam,0), fmtN(o.trlAM)+' asset-months','']
   ].map(([k,v,s,c])=>`<div class="tile ${c}"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`).join('');
   costChart(o); cpmChart(o);
