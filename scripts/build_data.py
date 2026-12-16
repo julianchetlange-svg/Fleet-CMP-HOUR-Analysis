@@ -28,7 +28,9 @@ prop_raw = prop_raw[prop_raw.Location.notna()].copy()
 prop_raw['store'] = prop_raw.Location.map(sc)
 for _, r in prop_raw.iterrows():
     stores.setdefault(r.store, {'name': r.Name, 'district': r.District})
-SP = pd.read_excel(U + 'b7574e76-Asset_Spend_Data_2026_17.xlsx')
+SP = pd.read_excel(U + '5000b395-Asset_Spend_Data_2026_11_30_2026_v2.xlsx')   # YTD through 11/30 (replaces the Oct export)
+_d = pd.to_datetime(SP['Subcontractor Invoice Transaction Date'], format='mixed')
+SP = SP[_d.dt.month <= 10].copy()   # report months Jan–Oct; November added with the November build
 SP['store'] = SP['Work Order Store Identifier'].astype(str).str.split(' ').str[0].map(sc)
 for code, ident in SP[['store', 'Work Order Store Identifier']].drop_duplicates('store').values:
     stores.setdefault(code, {'name': str(ident).split(' ', 1)[1] if ' ' in str(ident) else str(ident), 'district': 'Other'})
