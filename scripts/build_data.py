@@ -4,8 +4,9 @@ sys.path.insert(0, '.')
 import numpy as np
 from load import *
 
-M = list(range(1, 11))
-MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct']
+NM = 11   # months in the report (Jan–Nov)
+M = list(range(1, NM + 1))
+MN = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][:NM]
 LIFE = {'Truck': 60, 'LD Vehicle': 60, 'Trailer': 60, 'TMFL': 84, 'Forklift': 84, 'Ancillary Fleet': 84}
 REG_CLASSES = {'Truck', 'LD Vehicle', 'Trailer'}
 TAX_RATE, REG_RATE = 0.000667, 0.0005
@@ -30,7 +31,7 @@ for _, r in prop_raw.iterrows():
     stores.setdefault(r.store, {'name': r.Name, 'district': r.District})
 SP = pd.read_excel(U + '5000b395-Asset_Spend_Data_2026_11_30_2026_v2.xlsx')   # YTD through 11/30 (replaces the Oct export)
 _d = pd.to_datetime(SP['Subcontractor Invoice Transaction Date'], format='mixed')
-SP = SP[_d.dt.month <= 10].copy()   # report months Jan–Oct; November added with the November build
+SP = SP[_d.dt.month <= NM].copy()
 SP['store'] = SP['Work Order Store Identifier'].astype(str).str.split(' ').str[0].map(sc)
 for code, ident in SP[['store', 'Work Order Store Identifier']].drop_duplicates('store').values:
     stores.setdefault(code, {'name': str(ident).split(' ', 1)[1] if ' ' in str(ident) else str(ident), 'district': 'Other'})
@@ -116,7 +117,7 @@ def add_nonroster(uid, cls=None, typ=None):
         if a['cls'] is None and cls: a['cls'] = cls
         if not a['type'] and typ: a['type'] = typ
         return
-    A[uid] = dict(id=uid, store=None, cls=cls, type=typ or '', make='', owned=True, cost=None, orig='', status='Disposed / not on 10/31 roster',
+    A[uid] = dict(id=uid, store=None, cls=cls, type=typ or '', make='', owned=True, cost=None, orig='', status='Disposed / not on '+ROSTER_DATE+' roster',
                   roster=False, costsrc=None)
 
 # spend: invoice splitting + exclusions
@@ -176,14 +177,14 @@ for uid, a in A.items():
 # ---------------------------------------------------------------- monthly grids
 def grid(): return {}
 def add(g, aid, m, v):
-    g.setdefault(aid, np.zeros(10))[m - 1] += v
+    g.setdefault(aid, np.zeros(NM))[m - 1] += v
 
 maint, fcard, onsite, propane, dep, reg, tax, mil, hrs = (grid() for _ in range(9))
 mil_est, hrs_est = {}, {}
 loc_level = {}   # (store, component) -> np array  (costs that cannot be tied to an asset)
 def add_loc(store, comp, m, v):
     ensure_store(store)
-    loc_level.setdefault((store, comp), np.zeros(10))[m - 1] += v
+    loc_level.setdefault((store, comp), np.zeros(NM))[m - 1] += v
 
 # maintenance
 for r in SP[SP.bucket == 'asset'].itertuples():
@@ -197,9 +198,9 @@ WOA = SP[SP.bucket == 'asset']
 wo_first = WOA.groupby(['Unit', 'Work Order ID']).agg(m=('Month', 'min'), cat=('wocat', 'first')).reset_index()
 WO_N = {}; WO_D = {}
 for r in wo_first.itertuples():
-    WO_N.setdefault(int(r.Unit), {}).setdefault(r.cat, [0] * 10)[r.m - 1] += 1
+    WO_N.setdefault(int(r.Unit), {}).setdefault(r.cat, [0] * NM)[r.m - 1] += 1
 for (u, c, m), v in WOA.groupby(['Unit', 'wocat', 'Month'])['amt'].sum().items():
-    WO_D.setdefault(int(u), {}).setdefault(c, [0.0] * 10)[m - 1] += round(float(v), 2)
+    WO_D.setdefault(int(u), {}).setdefault(c, [0.0] * NM)[m - 1] += round(float(v), 2)
 regtax_ex = SP[SP.bucket == 'regtax_excluded']
 
 # fuel card
@@ -214,7 +215,7 @@ for (u, m), v in g.items(): add(mil, u, m, v)
 filled = []
 for u, arr in mil.items():
     present = {m for m in M if ((u, m) in g.index)}
-    for m in range(2, 10):
+    for m in range(2, NM):
         if m not in present and (m - 1) in present and (m + 1) in present:
             arr[m - 1] = (arr[m - 2] + arr[m]) / 2
             mil_est.setdefault(u, set()).add(m); filled.append((u, m, arr[m - 1]))
@@ -223,7 +224,7 @@ filled_df = pd.DataFrame(filled, columns=['aid', 'Month', 'Miles'])
 # hours
 for r in H.itertuples():
     add(hrs, r.Unit, r.Month, r.Hours)
-hours_actual_units = set(H.loc[H['Months Actual'] > 0, 'Unit'])
+hours_actual_units = set(H.loc[(H['Months Actual'] > 0) | (H['NovBasis'].astype(str).str.startswith('Actual')), 'Unit'])
 
 # active months
 def months_active(a):
@@ -231,7 +232,7 @@ def months_active(a):
     if a['roster']:
         od = pd.to_datetime(a['orig'])
         start = 1 if od.year < 2026 else od.month
-        return set(range(start, 11))
+        return set(range(start, NM + 1))
     act = set()
     for gg in (maint, fcard, mil, hrs):
         if uid in gg: act |= {m for m in M if gg[uid][m - 1] != 0}
@@ -252,14 +253,18 @@ def book_months(u):
     if mon:   # monthly files: first month .. last month on the books (gaps carried), no bridging to October
         last = max(mon); end = last if last == 9 else min(b for b in BMS if b > last) - 1
         out = set(range(min(mon), min(end, 9) + 1))
-    if 10 in bm: out.add(10)
+    if 10 in bm: out |= set(range(10, NM + 1))   # November carries October until the November listing
     return out
 for uid, a in A.items():
     act = a['active']
     if not act: continue
     bmonths = book_months(uid) if isinstance(uid, int) else set()
     for m in sorted(set(act) & bmonths):
-        add(dep, uid, m, BOOKM[uid].get(m, book_amt(uid, m)))
+        if m > 10:   # months after the latest listing: the unit's regular monthly amount (Sep if on the books Sep and Oct, so October catch-ups/true-ups don't repeat)
+            bmu = BOOKM[uid]; amt_m = bmu[9] if (9 in bmu and 10 in bmu) else bmu.get(10, book_amt(uid, m))
+            add(dep, uid, m, amt_m)
+        else:
+            add(dep, uid, m, BOOKM[uid].get(m, book_amt(uid, m)))
     if uid in OCT_ADJ and 10 in act: add(dep, uid, 10, OCT_ADJ[uid])   # October book true-up
     if a['roster']:
         a['fully_dep'] = bool(a['owned'] and uid not in BOOKM or (uid in BOOKM and LAST_BM not in BOOKM[uid] and a['owned']))
@@ -283,14 +288,14 @@ for u, g in TD.groupby('Unit'):
     tgt = int(m.group(1)) if m and int(m.group(1)) in A else (u - 14000 if cand and cand['cls'] == 'Trailer' and 'Flatbed' in str(cand['type'])
                                                                 and cand['store'] == g['store'].iloc[0] else None)
     if tgt:
-        a = A[tgt]; a.setdefault('tarps', []).append(str(u)); te = book_end(u); te = 10 if te == LAST_BM else te
+        a = A[tgt]; a.setdefault('tarps', []).append(str(u)); te = book_end(u); te = NM if te == LAST_BM else te
         for mth in a['active']:
             if mth <= te:
                 ba = book_amt(u, mth); add(dep, tgt, mth, ba); add(tax, tgt, mth, BOOKM[u][min(BOOKM[u])] * 60 * TAX_RATE)
         tarp_rows.append((u, tgt, a['store'], tamt, desc))
     else:
         st = g['store'].iloc[0]; ensure_store(st)
-        te = book_end(u); te = 10 if te == LAST_BM else te
+        te = book_end(u); te = NM if te == LAST_BM else te
         A[u] = dict(id=u, store=st, cls='Trailer', type='Rolling tarp / trailer equipment', make='', owned=True, cost=round(BOOKM[u][min(BOOKM[u])] * 60, 2),
                     costsrc='Implied from 2026 book depreciation', orig='', status='In service (book only)', roster=False, active=list(range(1, te + 1)))
         for mth in range(1, te + 1):
@@ -299,6 +304,12 @@ for u, g in TD.groupby('Unit'):
 
 # onsite diesel -> trucks/LD at the site by that month's miles
 OS = pd.read_excel(U + 'a387c44d-Onsite_Fuel_Cost_353_356_359_Jan_Oct2026.xlsx', sheet_name='Monthly Cost', header=3).iloc[:10]
+# November: weekly Fuel_Summary by site (Burnet = 359, Dayton = 353, Midland = 356)
+_on = pd.read_excel(U + '3507e57f-November_2026_Onsite_Fuel_by_Location.xlsx', sheet_name='November by Location', header=3)
+_on = _on[_on['Location'].notna() & _on['Total Cost'].notna()].set_index('Location')
+_site = {'359': 'Burnet (Mc Reload)', '353': 'Dayton', '356': 'Midland'}
+OS = pd.concat([OS, pd.DataFrame([{**{'Month': 'Nov'}, **{f'{k} Gal': float(_on.loc[v, 'Gallons']) for k, v in _site.items()},
+                                   **{f'{k} Cost': float(_on.loc[v, 'Total Cost']) for k, v in _site.items()}}])], ignore_index=True)
 onsite_src = {}
 for i, row in OS.iterrows():
     m = i + 1
@@ -315,21 +326,43 @@ for i, row in OS.iterrows():
 # 359 Burnet and 489 EWP Program share the 359 propane account: the 359 line is split by forklift count; the separate 489 forecast line is dropped (double count)
 BOTTLE = {'32', '61', '7'}
 SHARED = ('359', '489')
-_fk = R[R['Asset Class'] == 'Forklift'].groupby('store').size()
+_fk = R_OCT[R_OCT['Asset Class'] == 'Forklift'].assign(store=R_OCT['Store Number'].map(sc)).groupby('store').size()   # Jan–Oct split: 10/31 roster
 FK_SPLIT = {s: float(_fk.get(s, 0)) / float(sum(_fk.get(x, 0) for x in SHARED)) for s in SHARED}
 prop_src = {}
 prop_cost = {}
 for r in prop_raw.itertuples(index=False):
     s = sc(r.Location)
     if s == '122' or s == '489': continue
-    for m, mn in zip(M, MN):
+    for m, mn in zip(M[:10], MN[:10]):   # forecast months Jan–Oct
         c = float(getattr(r, mn)) * (5 if s in BOTTLE else 1)
         prop_src[(s, m)] = c
         if s == '359':
             for x in SHARED: prop_cost[(x, m)] = c * FK_SPLIT[x]
         else:
             prop_cost[(s, m)] = c
-prop_489_dropped = float(sum(float(getattr(r, mn)) for r in prop_raw.itertuples(index=False) if sc(r.Location) == '489' for mn in MN))
+# November propane actuals: AmeriGas + Pinnacle by store; Abilene and the small-provider stores estimated (forecast gallons x Nov blended actual $/gal)
+_ag = pd.read_excel(U + '835d7c33-AmeriGas_806624917_by_store_5.xlsx', header=2); _ag = _ag[_ag['Store Number'].notna()]
+_pn = pd.read_excel(U + '6651a64c-Pinnacle_November2026_Breakdown.xlsx', sheet_name='Store Location Summary', header=6).iloc[:, :7]; _pn.columns = [str(c).strip() for c in _pn.columns]; _pn = _pn[_pn['Store Number'].notna()]
+NOV_PROP = {}
+for st, c in zip(_ag['Store Number'], _ag['Total Amount']): NOV_PROP[sc(st)] = NOV_PROP.get(sc(st), 0) + float(c)
+for st, c in zip(_pn['Store Number'], _pn['Total Invoiced']): NOV_PROP[sc(st)] = NOV_PROP.get(sc(st), 0) + float(c)
+NOV_GAL = float(_ag['Total Gallons'].sum() + _pn['Total Gallons'].sum()); NOV_PPG = sum(NOV_PROP.values()) / NOV_GAL
+_pg = pd.read_excel(U + 'cb200497-Propane_2027_by_Location_Month.xlsx', sheet_name='Gallons'); _pg = _pg[_pg.Location.notna()]
+NOV_EST = {}
+for st, g in zip(_pg.Location, _pg.Oct):
+    s_ = sc(st)
+    if s_ in ('122', '489') or s_ in NOV_PROP: continue
+    NOV_EST[s_] = float(g) * (5 if s_ in BOTTLE else 1) * NOV_PPG
+_fkN = R[R['Asset Class'] == 'Forklift'].groupby('store').size()
+FK_SPLIT_NOV = {s: float(_fkN.get(s, 0)) / float(sum(_fkN.get(x, 0) for x in SHARED)) for s in SHARED}
+if NM >= 11:
+    for s_, c in list(NOV_PROP.items()) + list(NOV_EST.items()):
+        prop_src[(s_, 11)] = c
+        if s_ == '359':
+            for x in SHARED: prop_cost[(x, 11)] = c * FK_SPLIT_NOV[x]
+        else:
+            prop_cost[(s_, 11)] = c
+prop_489_dropped = float(sum(float(getattr(r, mn)) for r in prop_raw.itertuples(index=False) if sc(r.Location) == '489' for mn in MN[:10]))
 for (s, m), c in prop_cost.items():
         fl = [u for u, a in A.items() if a['store'] == s and a['cls'] == 'Forklift' and m in a['active']]
         tot = sum(hrs[u][m - 1] for u in fl if u in hrs)
@@ -349,8 +382,8 @@ for uid, a in A.items():
     if a['cls'] == 'LD Vehicle' and str(a['type']).strip() in ('Pickup', 'Cargo Van', ''):
         a['pickup'] = str(a['type']).strip() != 'Cargo Van'
         a['std'] = True
-        maint_rec[uid] = maint.get(uid, np.zeros(10)).copy()
-        maint[uid] = mil.get(uid, np.zeros(10)) * PICKUP_RATE
+        maint_rec[uid] = maint.get(uid, np.zeros(NM)).copy()
+        maint[uid] = mil.get(uid, np.zeros(NM)) * PICKUP_RATE
         std_units.append(uid)
 pk_rec = float(sum(v.sum() for v in maint_rec.values())); pk_std = float(sum(maint[u].sum() for u in std_units))
 
@@ -360,8 +393,8 @@ G = dict(maint=maint, fuel_card=fcard, onsite=onsite, propane=propane, dep=dep, 
 def r2(x): return [round(float(v), 2) for v in x]
 assets_out = []
 for uid, a in A.items():
-    rows = {c: G[c].get(uid, np.zeros(10)) for c in COMPS}
-    mi = mil.get(uid, np.zeros(10)); hr = hrs.get(uid, np.zeros(10))
+    rows = {c: G[c].get(uid, np.zeros(NM)) for c in COMPS}
+    mi = mil.get(uid, np.zeros(NM)); hr = hrs.get(uid, np.zeros(NM))
     if not a['active'] and not any(v.any() for v in rows.values()) and not mi.any():
         continue
     assets_out.append(dict(
@@ -384,7 +417,7 @@ loc_out = [r for r in loc_out if r['s'] not in EXCL_LOC]
 def fmt(v): return f'${v:,.0f}'
 nr = [a for a in A.values() if not a['roster'] and not str(a['id']).startswith('RENT:')]
 issues = []
-issues.append(dict(cat='Assets', item='Units not on the 10/31 roster (disposed during 2026)', n=len(nr),
+issues.append(dict(cat='Assets', item='Units not on the '+ROSTER_DATE+' roster (disposed during 2026)', n=len(nr),
     detail='History kept in the months they had fuel, miles, spend or hours. Depreciation uses the 2026 monthly book amounts (Jan–Sep monthly files; October from the Oct-close asset listing YTD less Jan–Sep) and stops when a unit drops off the books; original cost for reg/tax implied from book depreciation × life.',
     list=', '.join(str(a['id']) for a in sorted(nr, key=lambda x: str(x['id']))[:400])))
 nocost = [a for a in nr if not a['cost']]
@@ -405,13 +438,13 @@ if len(filled_df):
         detail='A vehicle reported in the months before and after but not in a month gets the neighbor average. Estimated miles: ' +
         ', '.join(f"{MN[m-1]} {int(v):,}" for m, v in filled_df.groupby('Month').Miles.sum().items()), list=''))
 else:
-    issues.append(dict(cat='Miles', item='Telematics miles: all months actual', n=10,
+    issues.append(dict(cat='Miles', item='Telematics miles: all months actual', n=NM,
         detail='All ten months use the Geotab Utilization report re-pulled 11/17/26 (Jan–Sep) plus the original October Utilization report. No miles are estimated.', list=''))
 issues.append(dict(cat='Miles', item='Sub / rental units with no unit number', n=int(rent.groupby(Mi['aid']).any().sum()),
     detail='Kept as their own rows at their store (mostly 359). They share onsite diesel by miles.', list=', '.join(sorted(Mi.loc[rent, 'Vehicle'].unique()))))
 issues.append(dict(cat='Hours', item='Forklift / TMFL hours Jan–Aug are estimates', n=int(H.Unit.nunique()),
     detail='Estimated from each unit\'s lifetime average hrs/month; DVIR actuals start 8/24. Units with no actual readings: ' + str(sum(1 for a in assets_out if a['he'] == 1)), list=''))
-chk = H.drop_duplicates('Unit'); chk = chk[chk['Check'].notna()]
+chk = H[H.Month <= 10].drop_duplicates('Unit'); chk = chk[chk['Check'].notna()]
 issues.append(dict(cat='Hours', item='Hours flagged by the Check column (possible meter entry errors)', n=len(chk), detail='Used as provided — review these units before relying on their cost per hour.',
     list='; '.join(f"{u}: {c}" for u, c in zip(chk.Unit, chk.Check))))
 nohrs = R[R['Asset Class'].isin(['Forklift', 'TMFL']) & ~R['Asset Name'].isin(H.Unit)]
@@ -427,9 +460,13 @@ issues.append(dict(cat='Spend', item='Non-fleet equipment spend excluded from co
 issues.append(dict(cat='Spend', item='Registration / tax invoices removed from maintenance', n=len(regtax_ex),
     detail=f'{fmt(regtax_ex.amt.sum())} removed to avoid double counting with calculated registration & taxes.', list=''))
 issues.append(dict(cat='Fuel', item='Generic fuel cards (no unit number)', n=int(F.Unit.isna().sum()), detail=f'{fmt(F.loc[F.Unit.isna(), "Net Cost"].sum())} charged to the billed store, not to an asset.', list=''))
-issues.append(dict(cat='Fuel', item='Onsite diesel Jan–Sep price is estimated', n=3, detail='Gallons exact from tank export; Jan–Sep $/gal implied, Oct from Sun Coast quotes. Allocated to trucks at 353/356/359 by monthly miles.', list=''))
+issues.append(dict(cat='Fuel', item='Onsite diesel Jan–Sep price is estimated', n=3, detail='Gallons exact from tank export; Jan–Sep $/gal implied, Oct from Sun Coast quotes; Nov from the weekly Fuel_Summary workbooks (Suncoast delivered pricing). Allocated to trucks at 353/356/359 by monthly miles.', list=''))
 issues.append(dict(cat='Fuel', item='Propane: 359 Burnet and 489 EWP Program share the 359 account', n=2,
     detail=f'The 359 propane is split by forklift count ({FK_SPLIT["359"]*100:.0f}% / {FK_SPLIT["489"]*100:.0f}%); the separate 489 forecast line ({fmt(prop_489_dropped)} Jan–Oct) was a double count and is removed.', list=''))
+issues.append(dict(cat='Fuel', item='Propane November: AmeriGas and Pinnacle actuals; some locations estimated', n=len(NOV_PROP) + len(NOV_EST),
+    detail=f'{len(NOV_PROP)} locations from November invoices ({fmt(sum(NOV_PROP.values()))}, {NOV_GAL:,.0f} gal, ${NOV_PPG:.2f}/gal blended). Estimated at forecast gallons × ${NOV_PPG:.2f}: ' + ', '.join(f'{k} {fmt(v)}' for k, v in sorted(NOV_EST.items())) + '. Actual prices run well above the forecast plan rate (~$1.54/gal) used for Jan–Oct.', list=''))
+issues.append(dict(cat='Spend', item='November maintenance likely understated (late invoices)', n=int((SP.Month == NM).sum()),
+    detail='The 11/30 spend export has November invoices received so far. September and October each grew $80K–$170K after month-end, so expect November to rise when re-exported.', list=''))
 issues.append(dict(cat='Fuel', item='Propane from 2027 forecast file used as 2026', n=int(len(prop_raw) - 1), detail='Gallons per location/month × plan rate; allocated to forklifts by hours. Palestine, Mt. Pleasant, Brownwood converted from bottle counts (×5 gal). Canyon Lake (122) excluded.', list=''))
 
 # location assignment differences for roster units (informational)
@@ -448,12 +485,12 @@ nf = nonfleet.groupby(['store', 'Month']).amt.sum()
 nonfleet_out = {}
 for (s, m), v in nf.items():
     if s in EXCL_LOC: continue
-    ensure_store(s); nonfleet_out.setdefault(s, [0] * 10)[m - 1] = round(float(v), 2)
+    ensure_store(s); nonfleet_out.setdefault(s, [0] * NM)[m - 1] = round(float(v), 2)
 
 used = {a['s'] for a in assets_out} | {r['s'] for r in loc_out} | set(nonfleet_out)
 stores = {k: v for k, v in stores.items() if k in used}
 out = dict(months=MN, stores=stores, assets=assets_out, loc=loc_out, nonfleet=nonfleet_out, issues=issues, recon=recon,
-           built='2026-11-08', rates=dict(tax=TAX_RATE, reg=REG_RATE))
+           built=pd.Timestamp.today().strftime('%Y-%m-%d'), through={10:'Oct 31, 2026',11:'Nov 30, 2026',12:'Dec 31, 2026'}[NM], roster_date=ROSTER_DATE+'/26', rates=dict(tax=TAX_RATE, reg=REG_RATE))
 json.dump(out, open('data.json', 'w'), separators=(',', ':'), default=lambda o: None if (isinstance(o, float) and np.isnan(o)) else str(o))
 print(json.dumps(recon, indent=1))
 print('assets', len(assets_out), 'loc rows', len(loc_out), 'stores', len(stores))

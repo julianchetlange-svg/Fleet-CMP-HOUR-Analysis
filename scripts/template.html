@@ -105,7 +105,7 @@ footer{max-width:1500px;margin:0 auto;padding:0 24px 30px;font-size:12px;color:v
 <header><div class="hwrap">
   <img src="__LOGO__" alt="McCoy's Building Supply">
   <div class="htitle"><h1>Fleet Cost per Mile — YTD 2026</h1><div>Maintenance · fuel · onsite diesel · propane · depreciation · registration &amp; taxes, by location and month</div></div>
-  <div class="hright">Data through <b>Oct 31, 2026</b><br>Built <span id="built"></span></div>
+  <div class="hright">Data through <b id="thru">Oct 31, 2026</b><br>Built <span id="built"></span></div>
 </div></header>
 <nav><div class="nwrap">
   <button data-tab="overview" class="on">Overview</button>
@@ -169,7 +169,7 @@ footer{max-width:1500px;margin:0 auto;padding:0 24px 30px;font-size:12px;color:v
         <li><b>Fuel card</b> — WEX net cost (after discounts, including DEF) by unit and transaction month. Generic cards with no unit are charged to the billed store.</li>
         <li><b>Onsite diesel</b> — tank gallons × site price at 353 Dayton, 356 Midland and 359 Burnet, split across the site's trucks by that month's miles.</li>
         <li><b>Propane</b> — monthly gallons × plan rate by location, split across that location's forklifts by hours. TMFLs carry no propane.</li>
-        <li><b>Depreciation</b> — actual book depreciation (GAAP) from the monthly fleet depreciation detail, January–September, and October from the October-close asset listing (year-to-date less January–September, including October true-ups). A unit is charged from its first month on the books until it drops off (fully depreciated or disposed). Rolling tarp systems are added to their trailer.</li>
+        <li><b>Depreciation</b> — actual book depreciation (GAAP) from the monthly fleet depreciation detail, January–September, and October from the October-close asset listing (year-to-date less January–September, including October true-ups). Months after the latest listing use each unit's regular monthly amount until that month's listing arrives. A unit is charged from its first month on the books until it drops off (fully depreciated or disposed). Rolling tarp systems are added to their trailer.</li>
         <li><b>Registration &amp; taxes</b> — taxes 0.0667% of original cost per month (all classes); registration 0.05% per month (trucks, LD vehicles, trailers). Charged in active months, including after an asset is fully depreciated.</li>
       </ul>
       <h3>Measures</h3>
@@ -190,10 +190,10 @@ footer{max-width:1500px;margin:0 auto;padding:0 24px 30px;font-size:12px;color:v
       </ul>
     </div>
     <div class="card"><h2>Data issues &amp; adjustments</h2><div class="sub">Everything below is reflected in the numbers.</div><div id="tblIssues"></div></div>
-    <div class="card"><h2>Reconciliation to source files (Jan–Oct, all locations)</h2><div id="tblRecon"></div></div>
+    <div class="card"><h2>Reconciliation to source files (<span class="ytdspan">Jan–Oct</span>, all locations)</h2><div id="tblRecon"></div></div>
   </section>
 </main>
-<footer>McCoy's Building Supply · Fleet · Internal use. Sources: Current assets 10/31/26, WEX fuel card Jan–Oct, Geotab miles Jan–Oct, asset spend YTD, onsite diesel 353/356/359, propane by location, forklift/TMFL hours, 2026 book depreciation (January–September monthly, October asset listing).</footer>
+<footer>McCoy's Building Supply · Fleet · Internal use. Sources: Current assets <span id="rosterdt">10/31/26</span>, WEX fuel card <span class="ytdspan">Jan–Oct</span>, Geotab miles <span class="ytdspan">Jan–Oct</span>, asset spend YTD, onsite diesel 353/356/359, propane by location, forklift/TMFL hours, 2026 book depreciation (January–September monthly, October asset listing).</footer>
 <div class="tip" id="tip"></div>
 
 <script>
@@ -218,7 +218,7 @@ DATA.assets.forEach(a=>{ a.regtax = a.reg.map((v,i)=>v+a.tax[i]); a.tot = a.main
 // location-level costs become pseudo-assets of class "Unassigned"
 const LOCMAP = {fuel_card:'Generic fuel cards', onsite:'Onsite diesel (unallocated)', propane:'Propane (unallocated)'};
 DATA.loc.forEach(r=>{
-  const z=()=>Array(10).fill(0); const a={id:LOCMAP[r.comp],s:r.s,c:'Unassigned',t:'Location-level',mk:'',r:true,act:Array(10).fill(0),maint:z(),fuel_card:z(),onsite:z(),propane:z(),dep:z(),reg:z(),tax:z(),regtax:z(),mi:z(),hr:z(),me:[],he:0,pseudo:true};
+  const z=()=>Array(MON.length).fill(0); const a={id:LOCMAP[r.comp],s:r.s,c:'Unassigned',t:'Location-level',mk:'',r:true,act:Array(MON.length).fill(0),maint:z(),fuel_card:z(),onsite:z(),propane:z(),dep:z(),reg:z(),tax:z(),regtax:z(),mi:z(),hr:z(),me:[],he:0,pseudo:true};
   a[r.comp]=r.v.slice(); a.tot=a[r.comp].slice(); DATA.assets.push(a);
 });
 const ST = DATA.stores;
@@ -231,7 +231,8 @@ const locName = s => (ST[s]?ST[s].name:s);
 const locLabel = s => s+' · '+locName(s);
 
 // ---------------- filters
-const F = {dist:'all', loc:'all', cls:'all', from:0, to:9, ros:'all'};
+const LASTM = MON.length-1;
+const F = {dist:'all', loc:'all', cls:'all', from:0, to:LASTM, ros:'all'};
 const $ = id => document.getElementById(id);
 function opt(sel, items, val){ sel.innerHTML = items.map(([v,t])=>`<option value="${v}">${t}</option>`).join(''); sel.value=val; }
 const districts = [...new Set(Object.values(ST).map(s=>s.district))].sort((a,b)=>a==='Other'?1:b==='Other'?-1:a.localeCompare(b,undefined,{numeric:true}));
@@ -252,7 +253,7 @@ function fillFilters(){
   if(F.from>F.to){ if(k==='from') F.to=F.from; else F.from=F.to; }
   fillFilters(); render();
 }));
-$('reset').onclick=()=>{ Object.assign(F,{dist:'all',loc:'all',cls:'all',from:0,to:9,ros:'all'}); fillFilters(); render(); };
+$('reset').onclick=()=>{ Object.assign(F,{dist:'all',loc:'all',cls:'all',from:0,to:LASTM,ros:'all'}); fillFilters(); render(); };
 
 function assetsInScope(ignoreLoc){
   return DATA.assets.filter(a=>{
@@ -613,7 +614,7 @@ function renderNotes(){
     ['Fuel card — source net cost', R.fuel_card_src],['Fuel card in report', R.fuel_card_out],
     ['Onsite diesel — source', R.onsite_src],['Onsite diesel in report', R.onsite_out],
     ['Propane — source (after bottle fix; excl. Canyon Lake and the 489 duplicate line)', R.propane_src],['Propane in report', R.propane_out],
-    ['Book depreciation in source files (Jan–Sep monthly)', R.book_jan_sep],['Book depreciation YTD through October (Oct asset listing, active units)', R.book_ytd_oct],['Depreciation in report, Jan–Sep', R.dep_jan_sep],['  plus: October', R.dep_out-R.dep_jan_sep],['Depreciation in report (Jan–Oct)', R.dep_out],['Excluded locations 730 / 735 / 900 / 950 (all components, not in report totals)', -R.excl_total],['Registration (calculated)', R.reg_out],['Taxes (calculated)', R.tax_out]
+    ['Book depreciation in source files (Jan–Sep monthly)', R.book_jan_sep],['Book depreciation YTD through October (Oct asset listing, active units)', R.book_ytd_oct],['Depreciation in report, Jan–Sep', R.dep_jan_sep],['  plus: '+MON.slice(9).join(', ')+(MON.length>10?' (November at each unit\'s regular monthly amount until the November listing)':''), R.dep_out-R.dep_jan_sep],['Depreciation in report ('+MON[0]+'–'+MON[LASTM]+')', R.dep_out],['Excluded locations 730 / 735 / 900 / 950 (all components, not in report totals)', -R.excl_total],['Registration (calculated)', R.reg_out],['Taxes (calculated)', R.tax_out]
   ];
   let h='<table><thead><tr><th class="l">Line</th><th>Amount</th></tr></thead><tbody>'+rows.map(([n,v])=>`<tr><td class="l">${n.startsWith('  ')?'&nbsp;&nbsp;&nbsp;&nbsp;'+n.trim():'<b>'+n+'</b>'}</td><td>${fmt$(v)}</td></tr>`).join('');
   h+=`<tr><td class="l"><b>Telematics miles — source</b></td><td>${fmtN(R.miles_src)}</td></tr><tr><td class="l">&nbsp;&nbsp;&nbsp;&nbsp;plus: estimated miles for missing vehicle-months</td><td>${fmtN(R.miles_filled)}</td></tr><tr><td class="l"><b>Miles in report</b></td><td>${fmtN(R.miles_out)}</td></tr>`;
@@ -634,7 +635,7 @@ function render(){
   if(TAB==='notes') renderNotes();
 }
 window.addEventListener('resize',()=>{ if(TAB==='overview') renderOverview(assetsInScope()); });
-$('built').textContent=DATA.built;
+$('built').textContent=DATA.built; $('thru').textContent=DATA.through; document.querySelectorAll('.ytdspan').forEach(e=>e.textContent=MON[0]+'–'+MON[LASTM]); if(DATA.roster_date) $('rosterdt').textContent=DATA.roster_date;
 fillFilters(); render();
 </script>
 </body>
