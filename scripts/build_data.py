@@ -359,6 +359,13 @@ for uid, a in A.items():
         me=sorted(mil_est.get(uid, [])), pk=1 if a.get('pickup') else 0, std=1 if a.get('std') else 0,
         mrec=r2(maint_rec[uid]) if uid in maint_rec else None, tarps=a.get('tarps'), won=WO_N.get(uid) if isinstance(uid, int) else None, wod=WO_D.get(uid) if isinstance(uid, int) else None, he=(0 if uid in hours_actual_units else (1 if uid in hrs else 0))))
 loc_out = [dict(s=s, comp=c, v=r2(v)) for (s, c), v in loc_level.items()]
+# locations excluded from the analysis (Store Development, Fleet pool, Corporate, Rio Truss) — per Fleet 12/16/26
+EXCL_LOC = {'730', '735', '900', '950'}
+excl = {c: sum(sum(a[c]) for a in assets_out if a['s'] in EXCL_LOC) for c in COMPS}
+excl['loc'] = sum(sum(r['v']) for r in loc_out if r['s'] in EXCL_LOC)
+excl['miles'] = sum(sum(a['mi']) for a in assets_out if a['s'] in EXCL_LOC); excl['n'] = sum(1 for a in assets_out if a['s'] in EXCL_LOC)
+assets_out = [a for a in assets_out if a['s'] not in EXCL_LOC]
+loc_out = [r for r in loc_out if r['s'] not in EXCL_LOC]
 
 # ---------------------------------------------------------------- notes / data issues
 def fmt(v): return f'${v:,.0f}'
@@ -396,6 +403,8 @@ issues.append(dict(cat='Hours', item='Hours flagged by the Check column (possibl
     list='; '.join(f"{u}: {c}" for u, c in zip(chk.Unit, chk.Check))))
 nohrs = R[R['Asset Class'].isin(['Forklift', 'TMFL']) & ~R['Asset Name'].isin(H.Unit)]
 issues.append(dict(cat='Hours', item='Roster forklifts/TMFLs with no hours', n=len(nohrs), detail='Costs included; no cost per hour.', list=', '.join(map(str, nohrs['Asset Name']))))
+issues.append(dict(cat='Assets', item='Locations excluded: 730 Store Development, 735 Fleet, 900 Corporate, 950 Rio Truss', n=excl['n'],
+    detail=f'Not part of the analysis per Fleet. Excluded costs Jan–Oct: {fmt(sum(excl[c] for c in COMPS) + excl["loc"])} (maintenance {fmt(excl["maint"])}, fuel {fmt(excl["fuel_card"])}, depreciation {fmt(excl["dep"])}) and {excl["miles"]:,.0f} miles.', list=''))
 issues.append(dict(cat='Spend', item='Pickups & cargo vans: standard maintenance rate $0.14/mile', n=len(std_units),
     detail=f'Fexa captures little pickup spend (over half of pickups show none). Recorded maintenance of {fmt(pk_rec)} replaced by $0.14 × miles = {fmt(pk_std)} (160K-mile life, 3/4-ton gas, job-site use with occasional towing). Recorded spend still shown per unit on the Assets tab.', list=''))
 issues.append(dict(cat='Spend', item='Multi-asset invoices split evenly across assets', n=int((SP.n_assets > 1).sum()),
@@ -417,11 +426,13 @@ recon = dict(
     propane_src=float(sum(prop_src.values())), propane_out=float(sum(v.sum() for v in propane.values()) + sum(v.sum() for (s, c), v in loc_level.items() if c == 'propane')),
     miles_src=float(Mi.Distance.sum()), miles_filled=float(filled_df.Miles.sum()), miles_out=float(sum(v.sum() for v in mil.values())),
     hours_src=float(H.Hours.sum()), hours_out=float(sum(v.sum() for v in hrs.values())),
+    excl_total=float(sum(excl[c] for c in COMPS) + excl['loc']), excl_miles=float(excl['miles']), excl_maint=float(excl['maint']), excl_fuel=float(excl['fuel_card']), excl_dep=float(excl['dep']),
     dep_out=float(sum(v.sum() for v in dep.values())), book_jan_sep=float(sum(v for u in BOOKM for b, v in BOOKM[u].items() if b <= 9)), book_ytd_oct=float(_ytd.sum()), dep_jan_sep=float(sum(v[:9].sum() for v in dep.values())), reg_out=float(sum(v.sum() for v in reg.values())), tax_out=float(sum(v.sum() for v in tax.values())),
 )
 nf = nonfleet.groupby(['store', 'Month']).amt.sum()
 nonfleet_out = {}
 for (s, m), v in nf.items():
+    if s in EXCL_LOC: continue
     ensure_store(s); nonfleet_out.setdefault(s, [0] * 10)[m - 1] = round(float(v), 2)
 
 used = {a['s'] for a in assets_out} | {r['s'] for r in loc_out} | set(nonfleet_out)
