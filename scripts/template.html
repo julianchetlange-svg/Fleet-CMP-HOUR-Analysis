@@ -612,7 +612,7 @@ function renderNotes(){
     ['Maintenance — source invoices', R.maint_src],['  less: duplicate multi-asset invoice amounts (split)', -R.maint_split_removed],['  less: non-fleet equipment', -R.maint_nonfleet],['  less: registration / tax invoices', -R.maint_regtax],['  less: recorded pickup / cargo van maintenance', -R.pickup_recorded],['  plus: pickup / cargo van standard $0.14 × miles', R.pickup_std],['Maintenance in report', R.maint_assets],
     ['Fuel card — source net cost', R.fuel_card_src],['Fuel card in report', R.fuel_card_out],
     ['Onsite diesel — source', R.onsite_src],['Onsite diesel in report', R.onsite_out],
-    ['Propane — source (after bottle fix, excl. Canyon Lake)', R.propane_src],['Propane in report', R.propane_out],
+    ['Propane — source (after bottle fix; excl. Canyon Lake and the 489 duplicate line)', R.propane_src],['Propane in report', R.propane_out],
     ['Book depreciation in source files (Jan–Sep monthly)', R.book_jan_sep],['Book depreciation YTD through October (Oct asset listing, active units)', R.book_ytd_oct],['Depreciation in report, Jan–Sep', R.dep_jan_sep],['  plus: October', R.dep_out-R.dep_jan_sep],['Depreciation in report (Jan–Oct)', R.dep_out],['Excluded locations 730 / 735 / 900 / 950 (all components, not in report totals)', -R.excl_total],['Registration (calculated)', R.reg_out],['Taxes (calculated)', R.tax_out]
   ];
   let h='<table><thead><tr><th class="l">Line</th><th>Amount</th></tr></thead><tbody>'+rows.map(([n,v])=>`<tr><td class="l">${n.startsWith('  ')?'&nbsp;&nbsp;&nbsp;&nbsp;'+n.trim():'<b>'+n+'</b>'}</td><td>${fmt$(v)}</td></tr>`).join('');

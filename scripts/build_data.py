@@ -312,14 +312,25 @@ for i, row in OS.iterrows():
             add_loc(site, 'onsite', m, cost)
 
 # propane -> forklifts at location by hours (bottle fix x5 for 032/061/007; skip 122)
+# 359 Burnet and 489 EWP Program share the 359 propane account: the 359 line is split by forklift count; the separate 489 forecast line is dropped (double count)
 BOTTLE = {'32', '61', '7'}
+SHARED = ('359', '489')
+_fk = R[R['Asset Class'] == 'Forklift'].groupby('store').size()
+FK_SPLIT = {s: float(_fk.get(s, 0)) / float(sum(_fk.get(x, 0) for x in SHARED)) for s in SHARED}
 prop_src = {}
+prop_cost = {}
 for r in prop_raw.itertuples(index=False):
     s = sc(r.Location)
-    if s == '122': continue
+    if s == '122' or s == '489': continue
     for m, mn in zip(M, MN):
         c = float(getattr(r, mn)) * (5 if s in BOTTLE else 1)
         prop_src[(s, m)] = c
+        if s == '359':
+            for x in SHARED: prop_cost[(x, m)] = c * FK_SPLIT[x]
+        else:
+            prop_cost[(s, m)] = c
+prop_489_dropped = float(sum(float(getattr(r, mn)) for r in prop_raw.itertuples(index=False) if sc(r.Location) == '489' for mn in MN))
+for (s, m), c in prop_cost.items():
         fl = [u for u, a in A.items() if a['store'] == s and a['cls'] == 'Forklift' and m in a['active']]
         tot = sum(hrs[u][m - 1] for u in fl if u in hrs)
         if tot > 0:
@@ -417,6 +428,8 @@ issues.append(dict(cat='Spend', item='Registration / tax invoices removed from m
     detail=f'{fmt(regtax_ex.amt.sum())} removed to avoid double counting with calculated registration & taxes.', list=''))
 issues.append(dict(cat='Fuel', item='Generic fuel cards (no unit number)', n=int(F.Unit.isna().sum()), detail=f'{fmt(F.loc[F.Unit.isna(), "Net Cost"].sum())} charged to the billed store, not to an asset.', list=''))
 issues.append(dict(cat='Fuel', item='Onsite diesel Jan–Sep price is estimated', n=3, detail='Gallons exact from tank export; Jan–Sep $/gal implied, Oct from Sun Coast quotes. Allocated to trucks at 353/356/359 by monthly miles.', list=''))
+issues.append(dict(cat='Fuel', item='Propane: 359 Burnet and 489 EWP Program share the 359 account', n=2,
+    detail=f'The 359 propane is split by forklift count ({FK_SPLIT["359"]*100:.0f}% / {FK_SPLIT["489"]*100:.0f}%); the separate 489 forecast line ({fmt(prop_489_dropped)} Jan–Oct) was a double count and is removed.', list=''))
 issues.append(dict(cat='Fuel', item='Propane from 2027 forecast file used as 2026', n=int(len(prop_raw) - 1), detail='Gallons per location/month × plan rate; allocated to forklifts by hours. Palestine, Mt. Pleasant, Brownwood converted from bottle counts (×5 gal). Canyon Lake (122) excluded.', list=''))
 
 # location assignment differences for roster units (informational)
