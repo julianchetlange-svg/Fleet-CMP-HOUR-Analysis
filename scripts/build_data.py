@@ -56,10 +56,24 @@ for bm, (p, kw) in BOOK_FILES.items():
     x = pd.read_excel(U + p + '.xlsx', **kw); x = x[x['Asset ID'].notna()].copy(); x['BM'] = bm; _bk.append(x)
 D = pd.concat(_bk, ignore_index=True)
 D['Unit'] = pd.to_numeric(D['Asset Identifier'], errors='coerce')
-BMS = sorted(BOOK_FILES); LAST_BM = BMS[-1]
+
 BOOKM = {}   # unit -> {book month: amount}
 for (u, bm), v in D[D.Unit.notna()].groupby(['Unit', 'BM'])['Depreciation Amount'].sum().items():
     if v > 0.005: BOOKM.setdefault(int(u), {})[bm] = float(v)   # net zero (e.g. disposal reversal) = off the books that month
+# October: Business Asset Listing (Oct close) YTD depreciation less the Jan–Sep monthly files
+LIST = pd.read_excel(U + 'd3d901db-BA_-_McCoys_Business_Asset_Listing_-_Fleet.xlsx', header=8)
+LIST = LIST[LIST['Asset ID'].notna() & LIST['Asset Identifier'].notna()].copy()
+LIST['Unit'] = pd.to_numeric(LIST['Asset Identifier'], errors='coerce')
+_ytd = LIST.groupby('Unit')['Depreciation YTD'].sum()
+_s9 = D[D.Unit.notna()].groupby('Unit')['Depreciation Amount'].sum()
+OCT_ADJ = {}   # negative October true-ups
+for u, y in _ytd.items():
+    if pd.isna(u): continue
+    o = float(y) - float(_s9.get(u, 0.0))
+    if o > 0.005: BOOKM.setdefault(int(u), {})[10] = o
+    elif o < -0.005: OCT_ADJ[int(u)] = o
+BMS = sorted({b for v in BOOKM.values() for b in v}); LAST_BM = BMS[-1]
+NBV = LIST.groupby('Unit')['Net Book Value (Calculated) for Fiscal Period'].sum().to_dict()
 def book_amt(u, m):
     bm = BOOKM.get(u, {})
     if not bm: return 0.0
@@ -231,14 +245,20 @@ def book_months(u):
     """months a unit is charged book depreciation: first book month .. last (October if still on the latest file)"""
     bm = BOOKM.get(u)
     if not bm: return set()
-    end = 10 if LAST_BM in bm else book_end(u)
-    return set(range(min(bm), end + 1))
+    mon = [b for b in bm if b <= 9]
+    out = set()
+    if mon:   # monthly files: first month .. last month on the books (gaps carried), no bridging to October
+        last = max(mon); end = last if last == 9 else min(b for b in BMS if b > last) - 1
+        out = set(range(min(mon), min(end, 9) + 1))
+    if 10 in bm: out.add(10)
+    return out
 for uid, a in A.items():
     act = a['active']
     if not act: continue
     bmonths = book_months(uid) if isinstance(uid, int) else set()
     for m in sorted(set(act) & bmonths):
-        add(dep, uid, m, book_amt(uid, m))
+        add(dep, uid, m, BOOKM[uid].get(m, book_amt(uid, m)))
+    if uid in OCT_ADJ and 10 in act: add(dep, uid, 10, OCT_ADJ[uid])   # October book true-up
     if a['roster']:
         a['fully_dep'] = bool(a['owned'] and uid not in BOOKM or (uid in BOOKM and LAST_BM not in BOOKM[uid] and a['owned']))
         a['on_books'] = uid in BOOKM
@@ -345,7 +365,7 @@ def fmt(v): return f'${v:,.0f}'
 nr = [a for a in A.values() if not a['roster'] and not str(a['id']).startswith('RENT:')]
 issues = []
 issues.append(dict(cat='Assets', item='Units not on the 10/31 roster (disposed during 2026)', n=len(nr),
-    detail='History kept in the months they had fuel, miles, spend or hours. Depreciation uses the 2026 monthly book amounts (Jan–Sep; October uses September) and stops when a unit drops off the books; original cost for reg/tax implied from book depreciation × life.',
+    detail='History kept in the months they had fuel, miles, spend or hours. Depreciation uses the 2026 monthly book amounts (Jan–Sep monthly files; October from the Oct-close asset listing YTD less Jan–Sep) and stops when a unit drops off the books; original cost for reg/tax implied from book depreciation × life.',
     list=', '.join(str(a['id']) for a in sorted(nr, key=lambda x: str(x['id']))[:400])))
 nocost = [a for a in nr if not a['cost']]
 issues.append(dict(cat='Assets', item='Disposed units with no book record (no depreciation / reg / tax)', n=len(nocost), detail='Only actual spend and fuel are carried.', list=', '.join(str(a['id']) for a in nocost)))
@@ -397,7 +417,7 @@ recon = dict(
     propane_src=float(sum(prop_src.values())), propane_out=float(sum(v.sum() for v in propane.values()) + sum(v.sum() for (s, c), v in loc_level.items() if c == 'propane')),
     miles_src=float(Mi.Distance.sum()), miles_filled=float(filled_df.Miles.sum()), miles_out=float(sum(v.sum() for v in mil.values())),
     hours_src=float(H.Hours.sum()), hours_out=float(sum(v.sum() for v in hrs.values())),
-    dep_out=float(sum(v.sum() for v in dep.values())), book_jan_sep=float(sum(v for u in BOOKM for b, v in BOOKM[u].items())), dep_jan_sep=float(sum(v[:9].sum() for v in dep.values())), reg_out=float(sum(v.sum() for v in reg.values())), tax_out=float(sum(v.sum() for v in tax.values())),
+    dep_out=float(sum(v.sum() for v in dep.values())), book_jan_sep=float(sum(v for u in BOOKM for b, v in BOOKM[u].items() if b <= 9)), book_ytd_oct=float(_ytd.sum()), dep_jan_sep=float(sum(v[:9].sum() for v in dep.values())), reg_out=float(sum(v.sum() for v in reg.values())), tax_out=float(sum(v.sum() for v in tax.values())),
 )
 nf = nonfleet.groupby(['store', 'Month']).amt.sum()
 nonfleet_out = {}
