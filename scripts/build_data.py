@@ -487,6 +487,11 @@ for (s, m), v in nf.items():
     if s in EXCL_LOC: continue
     ensure_store(s); nonfleet_out.setdefault(s, [0] * NM)[m - 1] = round(float(v), 2)
 
+# district rules: the Pharr multi-department group (033 Pharr, 355 Pharr Reload, 355CD Pharr Central Delivery) always reports in Region 05
+DISTRICT_RULES = {'33': 'Region 05', '355': 'Region 05', '355CD': 'Region 05'}
+for k, v in stores.items():
+    if k in DISTRICT_RULES: v['district'] = DISTRICT_RULES[k]
+    elif 'multi-department' in str(v['district']).lower(): v['district'] = 'Region 05'
 used = {a['s'] for a in assets_out} | {r['s'] for r in loc_out} | set(nonfleet_out)
 stores = {k: v for k, v in stores.items() if k in used}
 out = dict(months=MN, stores=stores, assets=assets_out, loc=loc_out, nonfleet=nonfleet_out, issues=issues, recon=recon,
